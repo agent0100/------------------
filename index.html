@@ -1,0 +1,2356 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Gravity Shift</title>
+	<style>
+		:root {
+			color-scheme: dark;
+			--bg-top: #0b1620;
+			--bg-bottom: #1b3143;
+			--panel: rgba(8, 18, 28, 0.72);
+			--panel-border: rgba(164, 217, 255, 0.22);
+			--text: #e8f6ff;
+			--accent: #6fd3ff;
+			--accent-strong: #ffb703;
+			--danger: #ff5a5f;
+			--platform-top: #c7d0d9;
+			--platform-side: #72808f;
+			--platform-edge: #f3f7fb;
+		}
+
+		* {
+			box-sizing: border-box;
+		}
+
+		html,
+		body {
+			margin: 0;
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			touch-action: none;
+			overscroll-behavior: none;
+			user-select: none;
+			background:
+				radial-gradient(circle at top, rgba(111, 211, 255, 0.18), transparent 28%),
+				linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+			font-family: "Trebuchet MS", "Gill Sans", sans-serif;
+		}
+
+		canvas {
+			display: block;
+			width: 100%;
+			height: 100%;
+			cursor: default;
+			touch-action: none;
+		}
+	</style>
+</head>
+<body>
+	<canvas id="game" aria-label="Gravity Shift"></canvas>
+
+	<script>
+		const canvas = document.getElementById("game");
+		const ctx = canvas.getContext("2d");
+
+		const world = {
+			minX: 0,
+			maxX: 0,
+			width: 0,
+			height: 0,
+			voidMargin: 360
+		};
+
+		const physics = {
+			gravity: 2200,
+			jumpSpeed: 860,
+			padSpeed: 1225,
+			moveSpeed: 420,
+			acceleration: 2400,
+			airAcceleration: 1700,
+			friction: 2800,
+			maxFallSpeed: 1400
+		};
+
+		function createGeneratedLevel(config) {
+			const ceilingHeight = config.ceilingHeight || 48;
+			const floorHeight = config.floorHeight || 96;
+
+			return {
+				name: config.name,
+				tip: config.tip,
+				palette: config.palette,
+				world: {
+					width: config.width,
+					height: config.height,
+					voidMargin: config.voidMargin || Math.round(config.height * 0.28)
+				},
+				spawn: {
+					x: config.spawnX || 120,
+					y: config.floorY - 76
+				},
+				objects: [
+					{ type: "platform", variant: "ceiling", x: -160, y: config.ceilingY, w: config.width + 420, h: ceilingHeight },
+					...config.floorSegments.map((segment) => ({
+						type: "platform",
+						variant: "floor",
+						x: segment.x,
+						y: config.floorY,
+						w: segment.w,
+						h: floorHeight
+					})),
+					...(config.midPlatforms || []).map((platform) => ({ type: "platform", ...platform })),
+					...(config.pads || []).map((pad) => ({ type: "pad", ...pad })),
+					...(config.spikes || []).map((spike) => ({ type: "spikes", ...spike })),
+					{
+						type: "finish",
+						x: config.finish.x,
+						y: config.finish.surface === "ceiling" ? config.ceilingY + ceilingHeight : config.floorY - 120,
+						w: 26,
+						h: 120,
+						surface: config.finish.surface
+					}
+				]
+			};
+		}
+
+		function createAdditionalLevels() {
+			return [
+				createGeneratedLevel({
+					name: "04. Solar Rails",
+					tip: "Рельсы на полу короткие, поэтому лучше чередовать потолок и нижние платформы.",
+					palette: {
+						top: "#08131c",
+						bottom: "#243b4c",
+						haze: "rgba(255, 196, 92, 0.10)",
+						accent: "#ffcf5a",
+						grid: "rgba(255, 255, 255, 0.045)"
+					},
+					width: 3600,
+					height: 1320,
+					floorY: 1040,
+					ceilingY: 84,
+					floorSegments: [
+						{ x: -120, w: 520 },
+						{ x: 620, w: 430 },
+						{ x: 1270, w: 430 },
+						{ x: 1910, w: 420 },
+						{ x: 2560, w: 450 },
+						{ x: 3220, w: 330 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 390, y: 860, w: 190, h: 28 },
+						{ variant: "catwalk", x: 990, y: 740, w: 220, h: 28 },
+						{ variant: "catwalk", x: 1620, y: 630, w: 220, h: 28 },
+						{ variant: "catwalk", x: 2270, y: 760, w: 210, h: 28 },
+						{ variant: "catwalk", x: 2920, y: 650, w: 220, h: 28 },
+						{ variant: "wall", x: 730, y: 132, w: 56, h: 280 },
+						{ variant: "wall", x: 1450, y: 132, w: 56, h: 350 },
+						{ variant: "wall", x: 2140, y: 132, w: 56, h: 260 },
+						{ variant: "wall", x: 2860, y: 132, w: 56, h: 380 }
+					],
+					pads: [
+						{ x: 280, y: 1040, radius: 24, surface: "floor" },
+						{ x: 930, y: 132, radius: 22, surface: "ceiling" },
+						{ x: 1720, y: 1040, radius: 24, surface: "floor" },
+						{ x: 2410, y: 132, radius: 22, surface: "ceiling" },
+						{ x: 3330, y: 1040, radius: 24, surface: "floor" }
+					],
+					spikes: [
+						{ x: 760, y: 980, w: 160, h: 60, orientation: "up" },
+						{ x: 2060, y: 980, w: 160, h: 60, orientation: "up" },
+						{ x: 2690, y: 980, w: 170, h: 60, orientation: "up" },
+						{ x: 1080, y: 132, w: 150, h: 54, orientation: "down" },
+						{ x: 2510, y: 132, w: 170, h: 54, orientation: "down" }
+					],
+					finish: { x: 3470, surface: "floor" }
+				}),
+				createGeneratedLevel({
+					name: "05. Mirror Vault",
+					tip: "Флажок висит сверху, поэтому здесь нужно несколько раз менять пол и потолок.",
+					palette: {
+						top: "#0a1020",
+						bottom: "#273851",
+						haze: "rgba(169, 212, 255, 0.10)",
+						accent: "#9bd6ff",
+						grid: "rgba(255, 255, 255, 0.05)"
+					},
+					width: 3860,
+					height: 1380,
+					floorY: 1080,
+					ceilingY: 86,
+					floorSegments: [
+						{ x: -100, w: 460 },
+						{ x: 560, w: 430 },
+						{ x: 1220, w: 460 },
+						{ x: 1900, w: 400 },
+						{ x: 2540, w: 410 },
+						{ x: 3190, w: 620 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 380, y: 880, w: 180, h: 30 },
+						{ variant: "catwalk", x: 1020, y: 760, w: 210, h: 30 },
+						{ variant: "catwalk", x: 1690, y: 650, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2340, y: 790, w: 210, h: 30 },
+						{ variant: "catwalk", x: 3020, y: 690, w: 210, h: 30 },
+						{ variant: "wall", x: 760, y: 750, w: 60, h: 330 },
+						{ variant: "wall", x: 1440, y: 132, w: 58, h: 350 },
+						{ variant: "wall", x: 2130, y: 132, w: 58, h: 260 },
+						{ variant: "wall", x: 2810, y: 132, w: 58, h: 410 },
+						{ variant: "wall", x: 3400, y: 132, w: 58, h: 300 }
+					],
+					pads: [
+						{ x: 250, y: 1080, radius: 24, surface: "floor" },
+						{ x: 920, y: 134, radius: 22, surface: "ceiling" },
+						{ x: 1590, y: 1080, radius: 24, surface: "floor" },
+						{ x: 2420, y: 134, radius: 22, surface: "ceiling" },
+						{ x: 3290, y: 1080, radius: 24, surface: "floor" }
+					],
+					spikes: [
+						{ x: 630, y: 1020, w: 150, h: 60, orientation: "up" },
+						{ x: 1980, y: 1020, w: 160, h: 60, orientation: "up" },
+						{ x: 1150, y: 134, w: 160, h: 54, orientation: "down" },
+						{ x: 2940, y: 134, w: 170, h: 54, orientation: "down" }
+					],
+					finish: { x: 3660, surface: "ceiling" }
+				}),
+				createGeneratedLevel({
+					name: "06. Drift Forge",
+					tip: "Здесь часто выгоднее оставаться снизу, но безопасные окна на потолке всё равно нужны.",
+					palette: {
+						top: "#101218",
+						bottom: "#3a3247",
+						haze: "rgba(255, 90, 95, 0.08)",
+						accent: "#ff8e93",
+						grid: "rgba(255, 255, 255, 0.04)"
+					},
+					width: 3980,
+					height: 1440,
+					floorY: 1120,
+					ceilingY: 88,
+					floorSegments: [
+						{ x: -100, w: 520 },
+						{ x: 650, w: 450 },
+						{ x: 1320, w: 430 },
+						{ x: 1970, w: 400 },
+						{ x: 2600, w: 420 },
+						{ x: 3250, w: 650 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 420, y: 930, w: 190, h: 30 },
+						{ variant: "catwalk", x: 1120, y: 820, w: 220, h: 30 },
+						{ variant: "catwalk", x: 1750, y: 700, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2400, y: 850, w: 220, h: 30 },
+						{ variant: "catwalk", x: 3050, y: 720, w: 220, h: 30 },
+						{ variant: "wall", x: 850, y: 132, w: 58, h: 320 },
+						{ variant: "wall", x: 1510, y: 132, w: 58, h: 420 },
+						{ variant: "wall", x: 2220, y: 132, w: 58, h: 290 },
+						{ variant: "wall", x: 2940, y: 132, w: 58, h: 390 }
+					],
+					pads: [
+						{ x: 310, y: 1120, radius: 24, surface: "floor" },
+						{ x: 990, y: 136, radius: 22, surface: "ceiling" },
+						{ x: 1850, y: 1120, radius: 24, surface: "floor" },
+						{ x: 2590, y: 136, radius: 22, surface: "ceiling" },
+						{ x: 3400, y: 1120, radius: 24, surface: "floor" }
+					],
+					spikes: [
+						{ x: 760, y: 1060, w: 150, h: 60, orientation: "up" },
+						{ x: 2100, y: 1060, w: 160, h: 60, orientation: "up" },
+						{ x: 3190, y: 1060, w: 180, h: 60, orientation: "up" },
+						{ x: 1230, y: 136, w: 150, h: 54, orientation: "down" },
+						{ x: 2750, y: 136, w: 150, h: 54, orientation: "down" }
+					],
+					finish: { x: 3730, surface: "floor" }
+				}),
+				createGeneratedLevel({
+					name: "07. Neon Ladder",
+					tip: "Почти все безопасные позиции стоят лесенкой, поэтому ритм прыжков здесь важнее скорости.",
+					palette: {
+						top: "#081019",
+						bottom: "#2f2e58",
+						haze: "rgba(167, 142, 255, 0.08)",
+						accent: "#8e9dff",
+						grid: "rgba(255, 255, 255, 0.045)"
+					},
+					width: 4120,
+					height: 1480,
+					floorY: 1160,
+					ceilingY: 90,
+					floorSegments: [
+						{ x: -100, w: 460 },
+						{ x: 560, w: 400 },
+						{ x: 1160, w: 410 },
+						{ x: 1770, w: 420 },
+						{ x: 2410, w: 420 },
+						{ x: 3070, w: 430 },
+						{ x: 3720, w: 350 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 350, y: 960, w: 150, h: 30 },
+						{ variant: "catwalk", x: 840, y: 850, w: 160, h: 30 },
+						{ variant: "catwalk", x: 1330, y: 740, w: 170, h: 30 },
+						{ variant: "catwalk", x: 1830, y: 630, w: 180, h: 30 },
+						{ variant: "catwalk", x: 2370, y: 740, w: 180, h: 30 },
+						{ variant: "catwalk", x: 2920, y: 850, w: 190, h: 30 },
+						{ variant: "catwalk", x: 3470, y: 700, w: 190, h: 30 },
+						{ variant: "wall", x: 1120, y: 138, w: 56, h: 350 },
+						{ variant: "wall", x: 2210, y: 138, w: 56, h: 300 },
+						{ variant: "wall", x: 3260, y: 138, w: 56, h: 380 }
+					],
+					pads: [
+						{ x: 240, y: 1160, radius: 24, surface: "floor" },
+						{ x: 1190, y: 138, radius: 22, surface: "ceiling" },
+						{ x: 2080, y: 1160, radius: 24, surface: "floor" },
+						{ x: 3350, y: 138, radius: 22, surface: "ceiling" }
+					],
+					spikes: [
+						{ x: 620, y: 1100, w: 140, h: 60, orientation: "up" },
+						{ x: 2530, y: 1100, w: 160, h: 60, orientation: "up" },
+						{ x: 1500, y: 138, w: 150, h: 54, orientation: "down" },
+						{ x: 3560, y: 138, w: 150, h: 54, orientation: "down" }
+					],
+					finish: { x: 3870, surface: "ceiling" }
+				}),
+				createGeneratedLevel({
+					name: "08. Twin Chambers",
+					tip: "Участок разделён на две половины, и у каждой своя безопасная сторона гравитации.",
+					palette: {
+						top: "#07161a",
+						bottom: "#254447",
+						haze: "rgba(100, 255, 194, 0.08)",
+						accent: "#62f2b8",
+						grid: "rgba(255, 255, 255, 0.04)"
+					},
+					width: 4300,
+					height: 1460,
+					floorY: 1140,
+					ceilingY: 92,
+					floorSegments: [
+						{ x: -100, w: 520 },
+						{ x: 650, w: 420 },
+						{ x: 1280, w: 430 },
+						{ x: 1910, w: 430 },
+						{ x: 2550, w: 430 },
+						{ x: 3190, w: 420 },
+						{ x: 3820, w: 420 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 430, y: 900, w: 200, h: 30 },
+						{ variant: "catwalk", x: 1080, y: 760, w: 220, h: 30 },
+						{ variant: "catwalk", x: 1760, y: 660, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2430, y: 760, w: 220, h: 30 },
+						{ variant: "catwalk", x: 3070, y: 660, w: 220, h: 30 },
+						{ variant: "catwalk", x: 3720, y: 820, w: 220, h: 30 },
+						{ variant: "wall", x: 820, y: 138, w: 56, h: 320 },
+						{ variant: "wall", x: 1540, y: 138, w: 56, h: 400 },
+						{ variant: "wall", x: 2260, y: 138, w: 56, h: 280 },
+						{ variant: "wall", x: 2980, y: 138, w: 56, h: 410 },
+						{ variant: "wall", x: 3640, y: 138, w: 56, h: 300 }
+					],
+					pads: [
+						{ x: 290, y: 1140, radius: 24, surface: "floor" },
+						{ x: 960, y: 140, radius: 22, surface: "ceiling" },
+						{ x: 1860, y: 1140, radius: 24, surface: "floor" },
+						{ x: 2730, y: 140, radius: 22, surface: "ceiling" },
+						{ x: 3890, y: 1140, radius: 24, surface: "floor" }
+					],
+					spikes: [
+						{ x: 720, y: 1080, w: 150, h: 60, orientation: "up" },
+						{ x: 2000, y: 1080, w: 160, h: 60, orientation: "up" },
+						{ x: 3360, y: 1080, w: 170, h: 60, orientation: "up" },
+						{ x: 1220, y: 140, w: 150, h: 54, orientation: "down" },
+						{ x: 2480, y: 140, w: 160, h: 54, orientation: "down" }
+					],
+					finish: { x: 4070, surface: "floor" }
+				}),
+				createGeneratedLevel({
+					name: "09. Pulse Ravine",
+					tip: "Последние связки шипов заставляют постоянно менять сторону перед каждым пролётом.",
+					palette: {
+						top: "#120b16",
+						bottom: "#4a2638",
+						haze: "rgba(255, 99, 146, 0.08)",
+						accent: "#ff7aa8",
+						grid: "rgba(255, 255, 255, 0.04)"
+					},
+					width: 4480,
+					height: 1520,
+					floorY: 1180,
+					ceilingY: 92,
+					floorSegments: [
+						{ x: -100, w: 450 },
+						{ x: 560, w: 390 },
+						{ x: 1150, w: 400 },
+						{ x: 1770, w: 380 },
+						{ x: 2360, w: 390 },
+						{ x: 2970, w: 400 },
+						{ x: 3600, w: 390 },
+						{ x: 4200, w: 230 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 360, y: 980, w: 180, h: 30 },
+						{ variant: "catwalk", x: 920, y: 860, w: 200, h: 30 },
+						{ variant: "catwalk", x: 1510, y: 730, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2140, y: 860, w: 210, h: 30 },
+						{ variant: "catwalk", x: 2750, y: 730, w: 220, h: 30 },
+						{ variant: "catwalk", x: 3360, y: 860, w: 210, h: 30 },
+						{ variant: "catwalk", x: 3980, y: 700, w: 190, h: 30 },
+						{ variant: "wall", x: 720, y: 138, w: 56, h: 300 },
+						{ variant: "wall", x: 1380, y: 138, w: 56, h: 420 },
+						{ variant: "wall", x: 2570, y: 138, w: 56, h: 340 },
+						{ variant: "wall", x: 3740, y: 138, w: 56, h: 420 }
+					],
+					pads: [
+						{ x: 230, y: 1180, radius: 24, surface: "floor" },
+						{ x: 890, y: 140, radius: 22, surface: "ceiling" },
+						{ x: 1950, y: 1180, radius: 24, surface: "floor" },
+						{ x: 3110, y: 140, radius: 22, surface: "ceiling" },
+						{ x: 4300, y: 140, radius: 22, surface: "ceiling" }
+					],
+					spikes: [
+						{ x: 540, y: 1120, w: 150, h: 60, orientation: "up" },
+						{ x: 1730, y: 1120, w: 150, h: 60, orientation: "up" },
+						{ x: 2940, y: 1120, w: 160, h: 60, orientation: "up" },
+						{ x: 3950, y: 1120, w: 170, h: 60, orientation: "up" },
+						{ x: 1180, y: 140, w: 150, h: 54, orientation: "down" },
+						{ x: 3290, y: 140, w: 160, h: 54, orientation: "down" }
+					],
+					finish: { x: 4380, surface: "ceiling" }
+				}),
+				createGeneratedLevel({
+					name: "10. Zenith Array",
+					tip: "Финальная трасса объединяет длинные пролёты, высокие стены и финишную смену гравитации.",
+					palette: {
+						top: "#090d12",
+						bottom: "#3c4a56",
+						haze: "rgba(255, 215, 112, 0.08)",
+						accent: "#ffd870",
+						grid: "rgba(255, 255, 255, 0.045)"
+					},
+					width: 4760,
+					height: 1560,
+					floorY: 1220,
+					ceilingY: 94,
+					floorSegments: [
+						{ x: -100, w: 520 },
+						{ x: 640, w: 420 },
+						{ x: 1270, w: 410 },
+						{ x: 1880, w: 400 },
+						{ x: 2480, w: 420 },
+						{ x: 3110, w: 420 },
+						{ x: 3740, w: 430 },
+						{ x: 4380, w: 320 }
+					],
+					midPlatforms: [
+						{ variant: "catwalk", x: 380, y: 1020, w: 190, h: 30 },
+						{ variant: "catwalk", x: 980, y: 900, w: 200, h: 30 },
+						{ variant: "catwalk", x: 1600, y: 760, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2240, y: 900, w: 220, h: 30 },
+						{ variant: "catwalk", x: 2860, y: 760, w: 220, h: 30 },
+						{ variant: "catwalk", x: 3480, y: 900, w: 220, h: 30 },
+						{ variant: "catwalk", x: 4100, y: 700, w: 220, h: 30 },
+						{ variant: "wall", x: 760, y: 140, w: 56, h: 320 },
+						{ variant: "wall", x: 1460, y: 140, w: 56, h: 430 },
+						{ variant: "wall", x: 2360, y: 140, w: 56, h: 310 },
+						{ variant: "wall", x: 3260, y: 140, w: 56, h: 430 },
+						{ variant: "wall", x: 4200, y: 140, w: 56, h: 330 }
+					],
+					pads: [
+						{ x: 260, y: 1220, radius: 24, surface: "floor" },
+						{ x: 960, y: 142, radius: 22, surface: "ceiling" },
+						{ x: 2020, y: 1220, radius: 24, surface: "floor" },
+						{ x: 2980, y: 142, radius: 22, surface: "ceiling" },
+						{ x: 4460, y: 142, radius: 22, surface: "ceiling" }
+					],
+					spikes: [
+						{ x: 690, y: 1160, w: 150, h: 60, orientation: "up" },
+						{ x: 1820, y: 1160, w: 160, h: 60, orientation: "up" },
+						{ x: 3090, y: 1160, w: 160, h: 60, orientation: "up" },
+						{ x: 3940, y: 1160, w: 190, h: 60, orientation: "up" },
+						{ x: 1220, y: 142, w: 150, h: 54, orientation: "down" },
+						{ x: 3590, y: 142, w: 160, h: 54, orientation: "down" }
+					],
+					finish: { x: 4580, surface: "floor" }
+				})
+			];
+		}
+
+		// Уровни описаны JSON-совместимыми объектами, поэтому их легко расширять или выносить наружу.
+		const levels = [
+			{
+				name: "01. Orbital Dock",
+				tip: "Первые пролеты проще проходить через потолок, но сверху стоят переборки и шипы.",
+				palette: {
+					top: "#07131d",
+					bottom: "#1b3445",
+					haze: "rgba(103, 214, 255, 0.16)",
+					accent: "#6fd3ff",
+					grid: "rgba(255, 255, 255, 0.05)"
+				},
+				world: { width: 3500, height: 1280, voidMargin: 360 },
+				spawn: { x: 120, y: 944 },
+				objects: [
+					{ type: "platform", variant: "ceiling", x: -160, y: 80, w: 3740, h: 48 },
+					{ type: "platform", variant: "floor", x: -120, y: 1020, w: 560, h: 96 },
+					{ type: "platform", variant: "floor", x: 700, y: 1020, w: 500, h: 96 },
+					{ type: "platform", variant: "floor", x: 1450, y: 1020, w: 460, h: 96 },
+					{ type: "platform", variant: "floor", x: 2140, y: 1020, w: 500, h: 96 },
+					{ type: "platform", variant: "floor", x: 2870, y: 1020, w: 540, h: 96 },
+					{ type: "platform", variant: "catwalk", x: 500, y: 820, w: 190, h: 28 },
+					{ type: "platform", variant: "catwalk", x: 1160, y: 700, w: 220, h: 28 },
+					{ type: "platform", variant: "catwalk", x: 1710, y: 820, w: 200, h: 28 },
+					{ type: "platform", variant: "catwalk", x: 2470, y: 720, w: 220, h: 28 },
+					{ type: "platform", variant: "wall", x: 620, y: 128, w: 56, h: 280 },
+					{ type: "platform", variant: "wall", x: 1320, y: 128, w: 56, h: 340 },
+					{ type: "platform", variant: "wall", x: 1970, y: 128, w: 56, h: 260 },
+					{ type: "platform", variant: "wall", x: 2680, y: 128, w: 56, h: 400 },
+					{ type: "pad", x: 330, y: 1020, radius: 24, surface: "floor" },
+					{ type: "pad", x: 980, y: 128, radius: 22, surface: "ceiling" },
+					{ type: "pad", x: 1770, y: 1020, radius: 24, surface: "floor" },
+					{ type: "pad", x: 2410, y: 128, radius: 22, surface: "ceiling" },
+					{ type: "spikes", x: 820, y: 960, w: 150, h: 60, orientation: "up" },
+					{ type: "spikes", x: 1510, y: 960, w: 150, h: 60, orientation: "up" },
+					{ type: "spikes", x: 2940, y: 960, w: 170, h: 60, orientation: "up" },
+					{ type: "spikes", x: 760, y: 128, w: 140, h: 54, orientation: "down" },
+					{ type: "spikes", x: 1540, y: 128, w: 160, h: 54, orientation: "down" },
+					{ type: "spikes", x: 2290, y: 128, w: 160, h: 54, orientation: "down" },
+					{ type: "finish", x: 3310, y: 900, w: 26, h: 120, surface: "floor" }
+				]
+			},
+			{
+				name: "02. Inversion Shaft",
+				tip: "Во втором уровне проще идти короткими сериями: потолок спасает от ям, но не дает бежать до самого финиша.",
+				palette: {
+					top: "#091119",
+					bottom: "#20394c",
+					haze: "rgba(140, 235, 255, 0.12)",
+					accent: "#8be8ff",
+					grid: "rgba(255, 255, 255, 0.045)"
+				},
+				world: { width: 3800, height: 1360, voidMargin: 380 },
+				spawn: { x: 120, y: 1004 },
+				objects: [
+					{ type: "platform", variant: "ceiling", x: -160, y: 86, w: 4040, h: 48 },
+					{ type: "platform", variant: "floor", x: -100, y: 1080, w: 620, h: 96 },
+					{ type: "platform", variant: "floor", x: 780, y: 1080, w: 480, h: 96 },
+					{ type: "platform", variant: "floor", x: 1540, y: 1080, w: 460, h: 96 },
+					{ type: "platform", variant: "floor", x: 2270, y: 1080, w: 420, h: 96 },
+					{ type: "platform", variant: "floor", x: 3000, y: 1080, w: 720, h: 96 },
+					{ type: "platform", variant: "wall", x: 620, y: 760, w: 70, h: 320 },
+					{ type: "platform", variant: "wall", x: 1380, y: 620, w: 70, h: 460 },
+					{ type: "platform", variant: "wall", x: 2140, y: 700, w: 70, h: 380 },
+					{ type: "platform", variant: "wall", x: 2840, y: 560, w: 70, h: 520 },
+					{ type: "platform", variant: "wall", x: 1000, y: 134, w: 60, h: 360 },
+					{ type: "platform", variant: "wall", x: 1750, y: 134, w: 60, h: 280 },
+					{ type: "platform", variant: "wall", x: 2490, y: 134, w: 60, h: 420 },
+					{ type: "platform", variant: "wall", x: 3350, y: 134, w: 60, h: 320 },
+					{ type: "platform", variant: "catwalk", x: 460, y: 850, w: 220, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 1130, y: 720, w: 220, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 1860, y: 860, w: 200, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 2570, y: 680, w: 200, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 3260, y: 760, w: 220, h: 30 },
+					{ type: "pad", x: 300, y: 1080, radius: 24, surface: "floor" },
+					{ type: "pad", x: 1250, y: 134, radius: 22, surface: "ceiling" },
+					{ type: "pad", x: 2030, y: 1080, radius: 24, surface: "floor" },
+					{ type: "pad", x: 3100, y: 134, radius: 22, surface: "ceiling" },
+					{ type: "spikes", x: 860, y: 1020, w: 170, h: 60, orientation: "up" },
+					{ type: "spikes", x: 1590, y: 1020, w: 170, h: 60, orientation: "up" },
+					{ type: "spikes", x: 3050, y: 1020, w: 190, h: 60, orientation: "up" },
+					{ type: "spikes", x: 1180, y: 134, w: 160, h: 54, orientation: "down" },
+					{ type: "spikes", x: 2330, y: 134, w: 170, h: 54, orientation: "down" },
+					{ type: "spikes", x: 3400, y: 134, w: 130, h: 54, orientation: "down" },
+					{ type: "finish", x: 3570, y: 960, w: 26, h: 120, surface: "floor" }
+				]
+			},
+			{
+				name: "03. Core Run",
+				tip: "Финал требует нескольких инверсий подряд, а последний флаг висит на потолке реактора.",
+				palette: {
+					top: "#060f17",
+					bottom: "#203043",
+					haze: "rgba(255, 183, 3, 0.12)",
+					accent: "#ffb703",
+					grid: "rgba(255, 255, 255, 0.04)"
+				},
+				world: { width: 4300, height: 1440, voidMargin: 400 },
+				spawn: { x: 120, y: 1064 },
+				objects: [
+					{ type: "platform", variant: "ceiling", x: -160, y: 88, w: 4620, h: 48 },
+					{ type: "platform", variant: "floor", x: -100, y: 1140, w: 500, h: 96 },
+					{ type: "platform", variant: "floor", x: 620, y: 1140, w: 520, h: 96 },
+					{ type: "platform", variant: "floor", x: 1380, y: 1140, w: 480, h: 96 },
+					{ type: "platform", variant: "floor", x: 2110, y: 1140, w: 420, h: 96 },
+					{ type: "platform", variant: "floor", x: 2790, y: 1140, w: 430, h: 96 },
+					{ type: "platform", variant: "floor", x: 3500, y: 1140, w: 660, h: 96 },
+					{ type: "platform", variant: "wall", x: 510, y: 820, w: 60, h: 320 },
+					{ type: "platform", variant: "wall", x: 1220, y: 650, w: 60, h: 490 },
+					{ type: "platform", variant: "wall", x: 1970, y: 790, w: 60, h: 350 },
+					{ type: "platform", variant: "wall", x: 2640, y: 620, w: 60, h: 520 },
+					{ type: "platform", variant: "wall", x: 3380, y: 750, w: 60, h: 390 },
+					{ type: "platform", variant: "wall", x: 860, y: 136, w: 56, h: 330 },
+					{ type: "platform", variant: "wall", x: 1630, y: 136, w: 56, h: 420 },
+					{ type: "platform", variant: "wall", x: 2360, y: 136, w: 56, h: 280 },
+					{ type: "platform", variant: "wall", x: 3090, y: 136, w: 56, h: 410 },
+					{ type: "platform", variant: "wall", x: 3870, y: 136, w: 56, h: 300 },
+					{ type: "platform", variant: "catwalk", x: 430, y: 920, w: 180, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 1030, y: 780, w: 200, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 1750, y: 880, w: 220, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 2480, y: 720, w: 220, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 3210, y: 860, w: 240, h: 30 },
+					{ type: "platform", variant: "catwalk", x: 3740, y: 620, w: 220, h: 30 },
+					{ type: "pad", x: 250, y: 1140, radius: 24, surface: "floor" },
+					{ type: "pad", x: 1120, y: 136, radius: 22, surface: "ceiling" },
+					{ type: "pad", x: 1830, y: 1140, radius: 24, surface: "floor" },
+					{ type: "pad", x: 2570, y: 136, radius: 22, surface: "ceiling" },
+					{ type: "pad", x: 3300, y: 1140, radius: 24, surface: "floor" },
+					{ type: "pad", x: 3990, y: 136, radius: 22, surface: "ceiling" },
+					{ type: "spikes", x: 700, y: 1080, w: 150, h: 60, orientation: "up" },
+					{ type: "spikes", x: 1460, y: 1080, w: 170, h: 60, orientation: "up" },
+					{ type: "spikes", x: 2860, y: 1080, w: 170, h: 60, orientation: "up" },
+					{ type: "spikes", x: 3620, y: 1080, w: 200, h: 60, orientation: "up" },
+					{ type: "spikes", x: 930, y: 136, w: 140, h: 54, orientation: "down" },
+					{ type: "spikes", x: 1900, y: 136, w: 150, h: 54, orientation: "down" },
+					{ type: "spikes", x: 2730, y: 136, w: 160, h: 54, orientation: "down" },
+					{ type: "spikes", x: 3520, y: 136, w: 160, h: 54, orientation: "down" },
+					{ type: "finish", x: 4170, y: 136, w: 26, h: 120, surface: "ceiling" }
+				]
+			}
+		].concat(createAdditionalLevels());
+
+		let currentLevel = levels[0];
+		let currentObjects = currentLevel.objects;
+		let platforms = [];
+		let pads = [];
+		let spikes = [];
+		let finish = null;
+
+		const controls = {
+			left: false,
+			right: false,
+			keyLeft: false,
+			keyRight: false,
+			touchLeft: false,
+			touchRight: false,
+			jumpQueued: false,
+			shiftQueued: false,
+			restartQueued: false,
+			startQueued: false,
+			nextQueued: false,
+			toggleMuteQueued: false
+		};
+
+		const state = {
+			deaths: 0,
+			mode: "start",
+			currentLevelIndex: 0,
+			deathFlash: 0,
+			levelFlash: 0,
+			bannerTimer: 0,
+			runTime: 0,
+			tutorialCollapsed: false,
+			levelSelectReturnMode: "start",
+			isMobileLayout: false,
+			uiReady: false
+		};
+
+		const camera = {
+			x: 0,
+			y: 0
+		};
+
+		const spawnPoint = { x: currentLevel.spawn.x, y: currentLevel.spawn.y };
+		const particles = [];
+
+		const audio = {
+			ctx: null,
+			master: null,
+			enabled: true
+		};
+
+		const touchInput = {
+			pointerActions: new Map()
+		};
+
+		const player = {
+			x: spawnPoint.x,
+			y: spawnPoint.y,
+			w: 34,
+			h: 76,
+			vx: 0,
+			vy: 0,
+			gravityDir: 1,
+			grounded: false,
+			facing: 1,
+			animTime: 0,
+			flipPulse: 0,
+			landPulse: 0,
+			color: "#ffb703"
+		};
+
+		function resizeCanvas() {
+			const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+			canvas.width = Math.floor(window.innerWidth * dpr);
+			canvas.height = Math.floor(window.innerHeight * dpr);
+			canvas.style.width = window.innerWidth + "px";
+			canvas.style.height = window.innerHeight + "px";
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			updateUILayoutState();
+		}
+
+		function clamp(value, min, max) {
+			return Math.max(min, Math.min(max, value));
+		}
+
+		function approach(current, target, delta) {
+			if (current < target) {
+				return Math.min(current + delta, target);
+			}
+
+			if (current > target) {
+				return Math.max(current - delta, target);
+			}
+
+			return current;
+		}
+
+		function rectsOverlap(a, b) {
+			return (
+				a.x < b.x + b.w &&
+				a.x + a.w > b.x &&
+				a.y < b.y + b.h &&
+				a.y + a.h > b.y
+			);
+		}
+
+		function getPlayerRect() {
+			return { x: player.x, y: player.y, w: player.w, h: player.h };
+		}
+
+		function getPalette() {
+			return currentLevel.palette;
+		}
+
+		function formatTime(totalSeconds) {
+			const minutes = Math.floor(totalSeconds / 60);
+			const seconds = Math.floor(totalSeconds % 60);
+			return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+		}
+
+		function updateUILayoutState() {
+			const coarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+			const mobileLayout = coarsePointer || window.innerWidth <= 860 || window.innerHeight <= 620;
+			const previousMobileLayout = state.isMobileLayout;
+			state.isMobileLayout = mobileLayout;
+
+			if (!state.uiReady) {
+				state.tutorialCollapsed = mobileLayout;
+				state.uiReady = true;
+			} else if (mobileLayout && !previousMobileLayout) {
+				state.tutorialCollapsed = true;
+			}
+		}
+
+		function syncDirectionalControls() {
+			controls.left = controls.keyLeft || controls.touchLeft;
+			controls.right = controls.keyRight || controls.touchRight;
+		}
+
+		function toggleTutorial() {
+			state.tutorialCollapsed = !state.tutorialCollapsed;
+		}
+
+		function openLevelSelect(returnMode = state.mode === "playing" ? "playing" : "start") {
+			state.levelSelectReturnMode = returnMode;
+			state.mode = "level-select";
+		}
+
+		function closeLevelSelect() {
+			state.mode = state.levelSelectReturnMode || "start";
+		}
+
+		function getCanvasPoint(event) {
+			const rect = canvas.getBoundingClientRect();
+			return {
+				x: event.clientX - rect.left,
+				y: event.clientY - rect.top
+			};
+		}
+
+		function pointInRect(x, y, rect) {
+			return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+		}
+
+		function getHelpLines() {
+			if (state.isMobileLayout) {
+				return [
+					"LEFT / RIGHT  движение",
+					"JUMP  прыжок",
+					"FLIP  смена гравитации",
+					"?  свернуть подсказки"
+				];
+			}
+
+			return [
+				"A / D  движение",
+				"Space  прыжок",
+				"Shift  смена гравитации",
+				`M  звук ${audio.enabled ? "вкл" : "выкл"}`,
+				"H или ?  подсказки"
+			];
+		}
+
+		function getTouchControlsLayout(width, height, padding) {
+			const baseSize = clamp(Math.min(width, height) * 0.17, 66, 92);
+			const gap = Math.max(10, baseSize * 0.18);
+			const portraitOffset = height > width ? baseSize * 0.34 : 0;
+			const bottom = height - baseSize - padding - 6;
+
+			return {
+				left: { x: padding, y: bottom, w: baseSize, h: baseSize },
+				right: { x: padding + baseSize + gap, y: bottom, w: baseSize, h: baseSize },
+				shift: { x: width - padding - baseSize * 2 - gap, y: bottom - portraitOffset, w: baseSize, h: baseSize },
+				jump: { x: width - padding - baseSize, y: bottom, w: baseSize, h: baseSize }
+			};
+		}
+
+		function getLevelSelectLayout(ui) {
+			const width = canvas.clientWidth;
+			const height = canvas.clientHeight;
+			const columns = ui.mobile ? 2 : 5;
+			const gap = ui.mobile ? 10 : 12;
+			const modalWidth = Math.min(width - ui.padding * 2, ui.mobile ? 356 : 1000);
+			const cardWidth = Math.floor((modalWidth - 48 - gap * (columns - 1)) / columns);
+			const cardHeight = ui.mobile ? 72 : 82;
+			const rows = Math.ceil(levels.length / columns);
+			const modalHeight = Math.min(height - ui.padding * 2, 92 + rows * cardHeight + (rows - 1) * gap + 54);
+			const modalX = width * 0.5 - modalWidth * 0.5;
+			const modalY = height * 0.5 - modalHeight * 0.5;
+			const cards = levels.map((level, index) => {
+				const column = index % columns;
+				const row = Math.floor(index / columns);
+				return {
+					index,
+					level,
+					x: modalX + 24 + column * (cardWidth + gap),
+					y: modalY + 74 + row * (cardHeight + gap),
+					w: cardWidth,
+					h: cardHeight
+				};
+			});
+
+			return {
+				modal: { x: modalX, y: modalY, w: modalWidth, h: modalHeight },
+				closeButton: { x: modalX + modalWidth - 54, y: modalY + 14, w: 36, h: 36 },
+				cards
+			};
+		}
+
+		function getUILayout() {
+			const width = canvas.clientWidth;
+			const height = canvas.clientHeight;
+			const mobile = state.isMobileLayout;
+			const padding = mobile ? 12 : 18;
+			const buttonSize = mobile ? 44 : 40;
+			const buttonGap = mobile ? 8 : 10;
+			const tutorialButton = { x: width - padding - buttonSize, y: padding, w: buttonSize, h: buttonSize };
+			const muteButton = { x: tutorialButton.x - buttonSize - buttonGap, y: padding, w: buttonSize, h: buttonSize };
+			const levelsButton = { x: muteButton.x - buttonSize - buttonGap, y: padding, w: buttonSize, h: buttonSize };
+			const layout = {
+				mobile,
+				padding,
+				buttonSize,
+				levelsButton,
+				muteButton,
+				tutorialButton,
+				tutorialPanel: null,
+				touchControls: null
+			};
+
+			if (mobile) {
+				layout.hudPanel = {
+					x: padding,
+					y: padding,
+					w: Math.max(132, width - padding * 2 - buttonSize * 3 - buttonGap * 3),
+					h: 52
+				};
+
+				if (!state.tutorialCollapsed) {
+					layout.tutorialPanel = {
+						x: padding,
+						y: padding + 64,
+						w: Math.min(width - padding * 2, 292),
+						h: 112
+					};
+				}
+
+				if (state.mode === "playing") {
+					layout.touchControls = getTouchControlsLayout(width, height, padding);
+				}
+			} else {
+				layout.deathPanel = { x: 18, y: 18, w: 180, h: 72 };
+				layout.levelPanel = { x: 216, y: 18, w: 250, h: 72 };
+				layout.timePanel = { x: 484, y: 18, w: 210, h: 72 };
+
+				if (!state.tutorialCollapsed) {
+					layout.tutorialPanel = {
+						x: width - 320,
+						y: padding + buttonSize + 10,
+						w: 302,
+						h: 126
+					};
+				}
+			}
+
+			return layout;
+		}
+
+		function ensureAudio() {
+			if (audio.ctx) {
+				return;
+			}
+
+			const AudioCtor = window.AudioContext || window.webkitAudioContext;
+			if (!AudioCtor) {
+				return;
+			}
+
+			audio.ctx = new AudioCtor();
+			audio.master = audio.ctx.createGain();
+			audio.master.gain.value = 0.18;
+			audio.master.connect(audio.ctx.destination);
+		}
+
+		function unlockAudio() {
+			ensureAudio();
+			if (audio.ctx && audio.ctx.state === "suspended") {
+				audio.ctx.resume().catch(() => {});
+			}
+		}
+
+		function playTone({ frequency, duration, type = "sine", gain = 0.05, slideTo = frequency, delay = 0 }) {
+			if (!audio.enabled) {
+				return;
+			}
+
+			ensureAudio();
+			if (!audio.ctx || !audio.master) {
+				return;
+			}
+
+			const oscillator = audio.ctx.createOscillator();
+			const envelope = audio.ctx.createGain();
+			const startAt = audio.ctx.currentTime + delay;
+
+			oscillator.type = type;
+			oscillator.frequency.setValueAtTime(frequency, startAt);
+			oscillator.frequency.exponentialRampToValueAtTime(Math.max(60, slideTo), startAt + duration);
+
+			envelope.gain.setValueAtTime(0.0001, startAt);
+			envelope.gain.exponentialRampToValueAtTime(gain, startAt + 0.01);
+			envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+			oscillator.connect(envelope);
+			envelope.connect(audio.master);
+			oscillator.start(startAt);
+			oscillator.stop(startAt + duration + 0.03);
+		}
+
+		function playSfx(name) {
+			switch (name) {
+				case "start":
+					playTone({ frequency: 392, duration: 0.09, type: "triangle", gain: 0.035, slideTo: 523 });
+					playTone({ frequency: 523, duration: 0.14, type: "triangle", gain: 0.035, slideTo: 784, delay: 0.03 });
+					break;
+				case "jump":
+					playTone({ frequency: 320, duration: 0.08, type: "square", gain: 0.03, slideTo: 430 });
+					break;
+				case "shift":
+					playTone({ frequency: 240, duration: 0.12, type: "sawtooth", gain: 0.03, slideTo: 680 });
+					break;
+				case "pad":
+					playTone({ frequency: 410, duration: 0.08, type: "triangle", gain: 0.035, slideTo: 840 });
+					break;
+				case "die":
+					playTone({ frequency: 220, duration: 0.18, type: "sawtooth", gain: 0.045, slideTo: 90 });
+					break;
+				case "finish":
+					playTone({ frequency: 523, duration: 0.1, type: "triangle", gain: 0.04, slideTo: 659 });
+					playTone({ frequency: 659, duration: 0.16, type: "triangle", gain: 0.04, slideTo: 1046, delay: 0.04 });
+					break;
+				default:
+					break;
+			}
+		}
+
+		function emitParticles(x, y, count, options = {}) {
+			const {
+				spread = 180,
+				speed = 220,
+				life = 0.5,
+				size = 4,
+				color = getPalette().accent,
+				gravity = 800
+			} = options;
+
+			for (let index = 0; index < count; index += 1) {
+				const angle = Math.random() * Math.PI * 2;
+				const velocity = speed * (0.45 + Math.random() * 0.75);
+				particles.push({
+					x,
+					y,
+					vx: Math.cos(angle) * velocity,
+					vy: Math.sin(angle) * velocity,
+					life: life * (0.65 + Math.random() * 0.5),
+					maxLife: life,
+					size: size * (0.7 + Math.random() * 0.8),
+					color,
+					gravity: gravity + Math.random() * spread
+				});
+			}
+		}
+
+		function updateParticles(dt) {
+			for (let index = particles.length - 1; index >= 0; index -= 1) {
+				const particle = particles[index];
+				particle.life -= dt;
+				if (particle.life <= 0) {
+					particles.splice(index, 1);
+					continue;
+				}
+
+				particle.vy += particle.gravity * dt;
+				particle.x += particle.vx * dt;
+				particle.y += particle.vy * dt;
+			}
+		}
+
+		function drawParticles() {
+			for (const particle of particles) {
+				ctx.globalAlpha = particle.life / particle.maxLife;
+				ctx.fillStyle = particle.color;
+				ctx.beginPath();
+				ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+				ctx.fill();
+			}
+			ctx.globalAlpha = 1;
+		}
+
+		function getObjectBounds(object) {
+			if (typeof object.radius === "number") {
+				return {
+					left: object.x - object.radius - 18,
+					right: object.x + object.radius + 18
+				};
+			}
+
+			return {
+				left: object.x,
+				right: object.x + (object.w || 0)
+			};
+		}
+
+		function getCameraBoundsX() {
+			const edgePadding = canvas.clientWidth * 0.18;
+			const minX = world.minX - edgePadding;
+			const maxX = Math.max(minX, world.maxX - canvas.clientWidth + edgePadding);
+			return { minX, maxX };
+		}
+
+		function loadLevel(levelIndex) {
+			state.currentLevelIndex = clamp(levelIndex, 0, levels.length - 1);
+			currentLevel = levels[state.currentLevelIndex];
+			currentObjects = currentLevel.objects;
+			platforms = currentObjects.filter((object) => object.type === "platform");
+			pads = currentObjects.filter((object) => object.type === "pad");
+			spikes = currentObjects.filter((object) => object.type === "spikes");
+			finish = currentObjects.find((object) => object.type === "finish") || null;
+			Object.assign(world, currentLevel.world);
+			world.minX = Math.min(0, ...currentObjects.map((object) => getObjectBounds(object).left));
+			world.maxX = Math.max(world.width, ...currentObjects.map((object) => getObjectBounds(object).right));
+			spawnPoint.x = currentLevel.spawn.x;
+			spawnPoint.y = currentLevel.spawn.y;
+			particles.length = 0;
+			state.bannerTimer = 2.4;
+			state.levelFlash = 0.18;
+			resetPlayerPosition();
+		}
+
+		function resetPlayerPosition() {
+			player.x = spawnPoint.x;
+			player.y = spawnPoint.y;
+			player.vx = 0;
+			player.vy = 0;
+			player.gravityDir = 1;
+			player.grounded = true;
+			player.facing = 1;
+			player.landPulse = 0;
+			player.flipPulse = 0;
+			const lookAhead = canvas.clientWidth * 0.12 * player.facing;
+			const cameraBoundsX = getCameraBoundsX();
+			camera.x = clamp(
+				player.x + player.w * 0.5 - canvas.clientWidth * 0.5 + lookAhead,
+				cameraBoundsX.minX,
+				cameraBoundsX.maxX
+			);
+			camera.y = clamp(player.y + player.h * 0.5 - canvas.clientHeight * 0.5, 0, world.height - canvas.clientHeight);
+		}
+
+		function startNewRun() {
+			startNewRunAtLevel(state.currentLevelIndex);
+		}
+
+		function startNewRunAtLevel(levelIndex) {
+			state.deaths = 0;
+			state.runTime = 0;
+			state.mode = "playing";
+			state.deathFlash = 0;
+			loadLevel(levelIndex);
+			playSfx("start");
+		}
+
+		function jumpToLevel(levelIndex) {
+			const resetStats = state.levelSelectReturnMode !== "playing";
+			if (resetStats) {
+				startNewRunAtLevel(levelIndex);
+				return;
+			}
+
+			state.mode = "playing";
+			state.deathFlash = 0;
+			state.levelFlash = 0;
+			loadLevel(levelIndex);
+			playSfx("start");
+		}
+
+		function restartCurrentLevel(options = {}) {
+			const { preserveEffects = false } = options;
+			state.mode = "playing";
+			if (!preserveEffects) {
+				state.deathFlash = 0;
+				particles.length = 0;
+			}
+			resetPlayerPosition();
+		}
+
+		function advanceAfterClear() {
+			if (state.mode === "level-clear") {
+				state.mode = "playing";
+				loadLevel(state.currentLevelIndex + 1);
+				playSfx("start");
+				return;
+			}
+
+			if (state.mode === "game-clear") {
+				startNewRun();
+			}
+		}
+
+		function die() {
+			if (state.mode !== "playing") {
+				return;
+			}
+
+			emitParticles(player.x + player.w * 0.5, player.y + player.h * 0.5, 18, {
+				color: "#ff5a5f",
+				speed: 320,
+				life: 0.42,
+				size: 5,
+				gravity: 980
+			});
+			playSfx("die");
+			state.deaths += 1;
+			state.deathFlash = 0.24;
+			restartCurrentLevel({ preserveEffects: true });
+		}
+
+		function queueControl(code, isPressed, isRepeat) {
+			if (code === "KeyA") {
+				controls.keyLeft = isPressed;
+				syncDirectionalControls();
+			} else if (code === "KeyD") {
+				controls.keyRight = isPressed;
+				syncDirectionalControls();
+			} else if ((code === "Space" || code === "Enter") && isPressed && !isRepeat) {
+				if (state.mode === "start") {
+					controls.startQueued = true;
+				} else if (state.mode === "level-clear" || state.mode === "game-clear") {
+					controls.nextQueued = true;
+				} else if (code === "Space") {
+					controls.jumpQueued = true;
+				}
+			} else if ((code === "ShiftLeft" || code === "ShiftRight") && isPressed && !isRepeat) {
+				controls.shiftQueued = true;
+			} else if (code === "KeyR" && isPressed && !isRepeat) {
+				controls.restartQueued = true;
+			} else if (code === "KeyN" && isPressed && !isRepeat) {
+				controls.nextQueued = true;
+			} else if (code === "KeyM" && isPressed && !isRepeat) {
+				controls.toggleMuteQueued = true;
+			} else if (code === "KeyH" && isPressed && !isRepeat) {
+				toggleTutorial();
+			} else if (code === "KeyL" && isPressed && !isRepeat) {
+				if (state.mode === "level-select") {
+					closeLevelSelect();
+				} else {
+					openLevelSelect(state.mode === "playing" ? "playing" : "start");
+				}
+			} else if (code === "Escape" && isPressed && !isRepeat && state.mode === "level-select") {
+				closeLevelSelect();
+			}
+		}
+
+		window.addEventListener("keydown", (event) => {
+			if (["Space", "Enter", "ShiftLeft", "ShiftRight", "KeyA", "KeyD"].includes(event.code)) {
+				event.preventDefault();
+			}
+
+			if (["Space", "Enter", "ShiftLeft", "ShiftRight", "KeyA", "KeyD", "KeyM"].includes(event.code)) {
+				unlockAudio();
+			}
+
+			queueControl(event.code, true, event.repeat);
+		});
+
+		window.addEventListener("keyup", (event) => {
+			queueControl(event.code, false, false);
+		});
+
+		function syncTouchDirections() {
+			controls.touchLeft = false;
+			controls.touchRight = false;
+
+			for (const action of touchInput.pointerActions.values()) {
+				if (action === "left") {
+					controls.touchLeft = true;
+				}
+				if (action === "right") {
+					controls.touchRight = true;
+				}
+			}
+
+			syncDirectionalControls();
+		}
+
+		function releaseTouchPointer(pointerId) {
+			if (!touchInput.pointerActions.has(pointerId)) {
+				return false;
+			}
+
+			touchInput.pointerActions.delete(pointerId);
+			syncTouchDirections();
+			return true;
+		}
+
+		function handlePointerUI(pointerId, x, y) {
+			const layout = getUILayout();
+			if (state.mode === "level-select") {
+				const menu = getLevelSelectLayout(layout);
+
+				if (pointInRect(x, y, menu.closeButton)) {
+					closeLevelSelect();
+					return true;
+				}
+
+				for (const card of menu.cards) {
+					if (pointInRect(x, y, card)) {
+						jumpToLevel(card.index);
+						return true;
+					}
+				}
+
+				if (pointInRect(x, y, menu.modal)) {
+					return true;
+				}
+
+				closeLevelSelect();
+				return true;
+			}
+
+			if (pointInRect(x, y, layout.levelsButton)) {
+				openLevelSelect(state.mode === "playing" ? "playing" : "start");
+				return true;
+			}
+
+			if (pointInRect(x, y, layout.tutorialButton)) {
+				toggleTutorial();
+				return true;
+			}
+
+			if (pointInRect(x, y, layout.muteButton)) {
+				audio.enabled = !audio.enabled;
+				return true;
+			}
+
+			if (layout.tutorialPanel && pointInRect(x, y, layout.tutorialPanel)) {
+				return true;
+			}
+
+			if (layout.touchControls) {
+				if (pointInRect(x, y, layout.touchControls.left)) {
+					touchInput.pointerActions.set(pointerId, "left");
+					syncTouchDirections();
+					return true;
+				}
+
+				if (pointInRect(x, y, layout.touchControls.right)) {
+					touchInput.pointerActions.set(pointerId, "right");
+					syncTouchDirections();
+					return true;
+				}
+
+				if (pointInRect(x, y, layout.touchControls.jump)) {
+					controls.jumpQueued = true;
+					return true;
+				}
+
+				if (pointInRect(x, y, layout.touchControls.shift)) {
+					controls.shiftQueued = true;
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		canvas.addEventListener("pointerdown", (event) => {
+			unlockAudio();
+			const point = getCanvasPoint(event);
+
+			if (handlePointerUI(event.pointerId, point.x, point.y)) {
+				event.preventDefault();
+				return;
+			}
+
+			if (state.mode === "start") {
+				controls.startQueued = true;
+			} else if (state.mode === "level-clear" || state.mode === "game-clear") {
+				controls.nextQueued = true;
+			}
+
+			event.preventDefault();
+		});
+
+		window.addEventListener("pointerup", (event) => {
+			if (releaseTouchPointer(event.pointerId)) {
+				event.preventDefault();
+			}
+		});
+
+		window.addEventListener("pointercancel", (event) => {
+			if (releaseTouchPointer(event.pointerId)) {
+				event.preventDefault();
+			}
+		});
+
+		window.addEventListener("resize", resizeCanvas);
+
+		function resolveHorizontalCollisions(previousX) {
+			const rect = getPlayerRect();
+
+			for (const platform of platforms) {
+				if (!rectsOverlap(rect, platform)) {
+					continue;
+				}
+
+				if (player.vx > 0 && previousX + player.w <= platform.x) {
+					player.x = platform.x - player.w;
+					player.vx = 0;
+				} else if (player.vx < 0 && previousX >= platform.x + platform.w) {
+					player.x = platform.x + platform.w;
+					player.vx = 0;
+				}
+
+				rect.x = player.x;
+			}
+		}
+
+		// Вертикальные столкновения одновременно решают, на какой поверхности стоит игрок.
+		function resolveVerticalCollisions(previousY) {
+			const rect = getPlayerRect();
+			player.grounded = false;
+
+			for (const platform of platforms) {
+				if (!rectsOverlap(rect, platform)) {
+					continue;
+				}
+
+				if (player.vy >= 0 && previousY + player.h <= platform.y) {
+					player.y = platform.y - player.h;
+					player.vy = 0;
+					if (player.gravityDir === 1) {
+						player.grounded = true;
+					}
+				} else if (player.vy <= 0 && previousY >= platform.y + platform.h) {
+					player.y = platform.y + platform.h;
+					player.vy = 0;
+					if (player.gravityDir === -1) {
+						player.grounded = true;
+					}
+				} else {
+					const pushDown = Math.abs(rect.y + rect.h - platform.y);
+					const pushUp = Math.abs(rect.y - (platform.y + platform.h));
+					if (pushDown < pushUp) {
+						player.y = platform.y - player.h;
+					} else {
+						player.y = platform.y + platform.h;
+					}
+					player.vy = 0;
+				}
+
+				rect.y = player.y;
+			}
+		}
+
+		function isPlayerOnPad(pad) {
+			const centerX = pad.x;
+			const left = centerX - pad.radius;
+			const right = centerX + pad.radius;
+			const playerLeft = player.x;
+			const playerRight = player.x + player.w;
+			const overlapX = playerRight > left && playerLeft < right;
+
+			if (!overlapX) {
+				return false;
+			}
+
+			if (pad.surface === "floor" && player.gravityDir === 1) {
+				const playerBottom = player.y + player.h;
+				return playerBottom >= pad.y - 8 && playerBottom <= pad.y + 18 && (player.grounded || player.vy >= 0);
+			}
+
+			if (pad.surface === "ceiling" && player.gravityDir === -1) {
+				const playerTop = player.y;
+				return playerTop <= pad.y + 8 && playerTop >= pad.y - 18 && (player.grounded || player.vy <= 0);
+			}
+
+			return false;
+		}
+
+		function handlePads() {
+			for (const pad of pads) {
+				if (!isPlayerOnPad(pad)) {
+					continue;
+				}
+
+				player.vy = -player.gravityDir * physics.padSpeed;
+				player.grounded = false;
+				player.landPulse = 0;
+				emitParticles(player.x + player.w * 0.5, pad.y, 10, {
+					color: "#6fd3ff",
+					speed: 240,
+					life: 0.38,
+					size: 4,
+					gravity: 680
+				});
+				playSfx("pad");
+				break;
+			}
+		}
+
+		function handleSpikes() {
+			const playerRect = getPlayerRect();
+
+			for (const spike of spikes) {
+				const hitBox = {
+					x: spike.x + 6,
+					y: spike.y + 4,
+					w: spike.w - 12,
+					h: spike.h - 4
+				};
+
+				if (rectsOverlap(playerRect, hitBox)) {
+					die();
+					break;
+				}
+			}
+		}
+
+		function handleFinish() {
+			if (!finish) {
+				return;
+			}
+
+			const finishBox = {
+				x: finish.x,
+				y: finish.y,
+				w: finish.w + 34,
+				h: finish.h
+			};
+
+			if (rectsOverlap(getPlayerRect(), finishBox)) {
+				emitParticles(player.x + player.w * 0.5, player.y + player.h * 0.5, 22, {
+					color: "#ffcf5a",
+					speed: 290,
+					life: 0.55,
+					size: 5,
+					gravity: 520
+				});
+				playSfx("finish");
+				state.mode = state.currentLevelIndex === levels.length - 1 ? "game-clear" : "level-clear";
+				state.levelFlash = 0.28;
+				player.vx = 0;
+				player.vy = 0;
+			}
+		}
+
+		function updatePlayerAnimation(dt) {
+			if (Math.abs(player.vx) > 12) {
+				player.facing = Math.sign(player.vx);
+			}
+
+			const movementFactor = clamp(Math.abs(player.vx) / physics.moveSpeed, 0, 1);
+			player.animTime += dt * (2.6 + movementFactor * 8.5);
+			player.flipPulse = Math.max(0, player.flipPulse - dt * 2.4);
+			player.landPulse = Math.max(0, player.landPulse - dt * 4);
+		}
+
+		function updateGame(dt) {
+			if (controls.toggleMuteQueued) {
+				audio.enabled = !audio.enabled;
+				controls.toggleMuteQueued = false;
+			}
+
+			if (controls.startQueued && state.mode === "start") {
+				controls.startQueued = false;
+				startNewRun();
+			}
+
+			if (controls.nextQueued && (state.mode === "level-clear" || state.mode === "game-clear")) {
+				controls.nextQueued = false;
+				advanceAfterClear();
+			}
+
+			if (controls.restartQueued) {
+				if (state.mode === "start") {
+					startNewRun();
+				} else {
+					restartCurrentLevel();
+				}
+			}
+
+			controls.restartQueued = false;
+
+			if (state.mode !== "playing") {
+				controls.jumpQueued = false;
+				controls.shiftQueued = false;
+				state.deathFlash = Math.max(0, state.deathFlash - dt);
+				state.levelFlash = Math.max(0, state.levelFlash - dt);
+				state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+				updateParticles(dt);
+				updatePlayerAnimation(dt);
+				return;
+			}
+
+			state.runTime += dt;
+
+			const moveAxis = (controls.right ? 1 : 0) - (controls.left ? 1 : 0);
+			const acceleration = player.grounded ? physics.acceleration : physics.airAcceleration;
+			const wasGrounded = player.grounded;
+
+			if (moveAxis !== 0) {
+				player.vx = approach(player.vx, moveAxis * physics.moveSpeed, acceleration * dt);
+			} else {
+				player.vx = approach(player.vx, 0, physics.friction * dt);
+			}
+
+			if (controls.jumpQueued && player.grounded) {
+				player.vy = -player.gravityDir * physics.jumpSpeed;
+				player.grounded = false;
+				player.landPulse = 0.12;
+				emitParticles(player.x + player.w * 0.5, player.y + (player.gravityDir === 1 ? player.h : 0), 8, {
+					color: "#f8d88a",
+					speed: 140,
+					life: 0.25,
+					size: 3,
+					gravity: 640
+				});
+				playSfx("jump");
+			}
+
+			if (controls.shiftQueued && player.grounded) {
+				player.gravityDir *= -1;
+				player.grounded = false;
+				player.vy = 0;
+				player.flipPulse = 0.35;
+				emitParticles(player.x + player.w * 0.5, player.y + player.h * 0.5, 14, {
+					color: getPalette().accent,
+					speed: 200,
+					life: 0.36,
+					size: 4,
+					gravity: 780
+				});
+				playSfx("shift");
+			}
+
+			controls.jumpQueued = false;
+			controls.shiftQueued = false;
+
+			player.vy += physics.gravity * player.gravityDir * dt;
+			player.vy = clamp(player.vy, -physics.maxFallSpeed, physics.maxFallSpeed);
+
+			const previousX = player.x;
+			player.x += player.vx * dt;
+			resolveHorizontalCollisions(previousX);
+
+			const previousY = player.y;
+			player.y += player.vy * dt;
+			resolveVerticalCollisions(previousY);
+
+			if (!wasGrounded && player.grounded) {
+				player.landPulse = 0.18;
+			}
+
+			handlePads();
+			handleSpikes();
+			handleFinish();
+
+			if (player.y > world.height + world.voidMargin || player.y + player.h < -world.voidMargin) {
+				die();
+			}
+
+			state.deathFlash = Math.max(0, state.deathFlash - dt);
+			state.levelFlash = Math.max(0, state.levelFlash - dt);
+			state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+			updateParticles(dt);
+			updatePlayerAnimation(dt);
+		}
+
+		function updateCamera(dt) {
+			const speedRatio = clamp(Math.abs(player.vx) / physics.moveSpeed, 0, 1);
+			const lookAhead = canvas.clientWidth * (0.08 + speedRatio * 0.08) * player.facing;
+			const cameraBoundsX = getCameraBoundsX();
+			const targetX = clamp(
+				player.x + player.w * 0.5 - canvas.clientWidth * 0.5 + lookAhead,
+				cameraBoundsX.minX,
+				cameraBoundsX.maxX
+			);
+			const targetY = clamp(
+				player.y + player.h * 0.5 - canvas.clientHeight * 0.5,
+				0,
+				Math.max(0, world.height - canvas.clientHeight)
+			);
+			const smoothing = 1 - Math.pow(0.002, dt);
+
+			camera.x += (targetX - camera.x) * smoothing;
+			camera.y += (targetY - camera.y) * smoothing;
+		}
+
+		function drawRoundedRect(x, y, w, h, radius) {
+			const r = Math.min(radius, w * 0.5, h * 0.5);
+			ctx.beginPath();
+			ctx.moveTo(x + r, y);
+			ctx.lineTo(x + w - r, y);
+			ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+			ctx.lineTo(x + w, y + h - r);
+			ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+			ctx.lineTo(x + r, y + h);
+			ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+			ctx.lineTo(x, y + r);
+			ctx.quadraticCurveTo(x, y, x + r, y);
+			ctx.closePath();
+		}
+
+		function drawWrappedText(text, x, y, maxWidth, lineHeight) {
+			const words = text.split(" ");
+			const lines = [];
+			let line = "";
+
+			for (const word of words) {
+				const candidate = line ? `${line} ${word}` : word;
+				if (ctx.measureText(candidate).width > maxWidth && line) {
+					lines.push(line);
+					line = word;
+				} else {
+					line = candidate;
+				}
+			}
+
+			if (line) {
+				lines.push(line);
+			}
+
+			for (let index = 0; index < lines.length; index += 1) {
+				ctx.fillText(lines[index], x, y + index * lineHeight);
+			}
+
+			return lines.length;
+		}
+
+		function drawBackdrop() {
+			const width = canvas.clientWidth;
+			const height = canvas.clientHeight;
+			const palette = getPalette();
+			const gradient = ctx.createLinearGradient(0, 0, 0, height);
+			gradient.addColorStop(0, palette.top);
+			gradient.addColorStop(1, palette.bottom);
+			ctx.fillStyle = gradient;
+			ctx.fillRect(0, 0, width, height);
+
+			ctx.save();
+			ctx.translate(-camera.x * 0.18, -camera.y * 0.12);
+			ctx.strokeStyle = "rgba(255, 255, 255, 0.028)";
+			ctx.lineWidth = 1.5;
+			for (let i = 0; i < 14; i += 1) {
+				const x = (i * 260) % (world.maxX + 260);
+				const y = 40 + ((i * 121) % (world.height - 120));
+				ctx.beginPath();
+				ctx.moveTo(x - 60, y + 90);
+				ctx.lineTo(x + 70, y - 40);
+				ctx.stroke();
+			}
+
+			ctx.fillStyle = "rgba(255, 255, 255, 0.028)";
+			for (let i = 0; i < 44; i += 1) {
+				const x = (i * 173) % (world.maxX + 240);
+				const y = 40 + ((i * 89) % (world.height - 100));
+				ctx.fillRect(x, y, 3, 3);
+			}
+
+			ctx.fillStyle = "rgba(111, 211, 255, 0.05)";
+			for (let i = 0; i < 10; i += 1) {
+				const x = (i * 410) % (world.maxX + 340);
+				ctx.fillRect(x, 0, 28, world.height);
+			}
+			ctx.restore();
+		}
+
+		function drawWorldShell() {
+			ctx.fillStyle = "rgba(4, 11, 17, 0.8)";
+			ctx.fillRect(-120, 0, world.width + 240, 52);
+			ctx.fillRect(-120, world.height - 54, world.width + 240, 70);
+
+			ctx.fillStyle = "rgba(111, 211, 255, 0.16)";
+			ctx.fillRect(-120, 48, world.width + 240, 6);
+			ctx.fillStyle = "rgba(255, 183, 3, 0.16)";
+			ctx.fillRect(-120, world.height - 58, world.width + 240, 6);
+
+			ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+			ctx.lineWidth = 3;
+			for (let x = -40; x < world.width + 120; x += 220) {
+				ctx.beginPath();
+				ctx.moveTo(x, 52);
+				ctx.lineTo(x + 34, 86);
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(x + 110, world.height - 58);
+				ctx.lineTo(x + 142, world.height - 94);
+				ctx.stroke();
+			}
+		}
+
+		function drawGrid() {
+			const palette = getPalette();
+			ctx.save();
+			ctx.strokeStyle = palette.grid;
+			ctx.lineWidth = 1;
+			const startX = Math.floor(camera.x / 80) * 80;
+			const startY = Math.floor(camera.y / 80) * 80;
+			for (let x = startX; x < camera.x + canvas.clientWidth + 80; x += 80) {
+				ctx.beginPath();
+				ctx.moveTo(x, camera.y - 40);
+				ctx.lineTo(x, camera.y + canvas.clientHeight + 40);
+				ctx.stroke();
+			}
+			for (let y = startY; y < camera.y + canvas.clientHeight + 80; y += 80) {
+				ctx.beginPath();
+				ctx.moveTo(camera.x - 40, y);
+				ctx.lineTo(camera.x + canvas.clientWidth + 40, y);
+				ctx.stroke();
+			}
+			ctx.restore();
+		}
+
+		function getPlatformStyle(platform) {
+			switch (platform.variant) {
+				case "ceiling":
+					return {
+						base: "#314658",
+						highlight: "rgba(111, 211, 255, 0.34)",
+						stroke: "rgba(170, 224, 255, 0.28)",
+						glow: true,
+						glowAtBottom: true
+					};
+				case "wall":
+					return {
+						base: "#2a3644",
+						highlight: "rgba(255, 255, 255, 0.12)",
+						stroke: "rgba(255, 255, 255, 0.12)",
+						glow: false,
+						glowAtBottom: false
+					};
+				case "catwalk":
+					return {
+						base: "#586879",
+						highlight: "rgba(255, 255, 255, 0.2)",
+						stroke: "rgba(255, 255, 255, 0.18)",
+						glow: false,
+						glowAtBottom: false
+					};
+				default:
+					return {
+						base: "#536170",
+						highlight: "rgba(255, 255, 255, 0.22)",
+						stroke: "rgba(255, 255, 255, 0.18)",
+						glow: true,
+						glowAtBottom: false
+					};
+			}
+		}
+
+		function drawPlatforms() {
+			for (const platform of platforms) {
+				const style = getPlatformStyle(platform);
+				ctx.fillStyle = style.base;
+				drawRoundedRect(platform.x, platform.y, platform.w, platform.h, 12);
+				ctx.fill();
+
+				ctx.fillStyle = style.highlight;
+				drawRoundedRect(platform.x + 4, platform.y + 4, platform.w - 8, Math.min(16, platform.h - 8), 8);
+				ctx.fill();
+
+				ctx.strokeStyle = style.stroke;
+				ctx.lineWidth = 2;
+				drawRoundedRect(platform.x, platform.y, platform.w, platform.h, 12);
+				ctx.stroke();
+
+				if (style.glow) {
+					ctx.fillStyle = style.glowAtBottom ? "rgba(111, 211, 255, 0.24)" : "rgba(255, 255, 255, 0.1)";
+					if (style.glowAtBottom) {
+						ctx.fillRect(platform.x + 10, platform.y + platform.h - 6, platform.w - 20, 4);
+					} else {
+						ctx.fillRect(platform.x + 10, platform.y + 4, platform.w - 20, 4);
+					}
+				}
+			}
+		}
+
+		function drawPad(pad) {
+			const direction = pad.surface === "floor" ? 1 : -1;
+			const pulse = 0.82 + Math.sin(state.runTime * 7 + pad.x * 0.015) * 0.18;
+			const baseY = pad.y;
+
+			ctx.fillStyle = "rgba(111, 211, 255, 0.12)";
+			ctx.beginPath();
+			ctx.arc(pad.x, baseY, pad.radius * (1.4 + pulse * 0.18), 0, Math.PI * 2);
+			ctx.fill();
+
+			ctx.lineWidth = 4;
+			ctx.strokeStyle = "#55bfff";
+			ctx.fillStyle = "#070b10";
+
+			ctx.beginPath();
+			ctx.arc(pad.x, baseY, pad.radius, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.stroke();
+
+			ctx.strokeStyle = "#8edcff";
+			ctx.beginPath();
+			ctx.moveTo(pad.x - pad.radius * 0.55, baseY + direction * pad.radius * 0.6);
+			ctx.lineTo(pad.x - pad.radius * 0.9, baseY + direction * (pad.radius + 14));
+			ctx.moveTo(pad.x + pad.radius * 0.55, baseY + direction * pad.radius * 0.6);
+			ctx.lineTo(pad.x + pad.radius * 0.9, baseY + direction * (pad.radius + 14));
+			ctx.stroke();
+		}
+
+		function drawSpikes() {
+			for (const spike of spikes) {
+				const toothCount = Math.max(2, Math.floor(spike.w / 28));
+				const toothWidth = spike.w / toothCount;
+				for (let i = 0; i < toothCount; i += 1) {
+					const x = spike.x + toothWidth * i;
+					const gradient = ctx.createLinearGradient(x, spike.y, x, spike.y + spike.h);
+					gradient.addColorStop(0, "#ff8e93");
+					gradient.addColorStop(1, "#d7263d");
+					ctx.fillStyle = gradient;
+					ctx.beginPath();
+					if (spike.orientation === "up") {
+						ctx.moveTo(x, spike.y + spike.h);
+						ctx.lineTo(x + toothWidth * 0.5, spike.y);
+						ctx.lineTo(x + toothWidth, spike.y + spike.h);
+					} else {
+						ctx.moveTo(x, spike.y);
+						ctx.lineTo(x + toothWidth * 0.5, spike.y + spike.h);
+						ctx.lineTo(x + toothWidth, spike.y);
+					}
+					ctx.closePath();
+					ctx.fill();
+					ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+					ctx.stroke();
+				}
+			}
+		}
+
+		function drawFinishFlag() {
+			if (!finish) {
+				return;
+			}
+
+			ctx.strokeStyle = "#e5eef5";
+			ctx.lineWidth = 5;
+			ctx.beginPath();
+			if (finish.surface === "ceiling") {
+				ctx.moveTo(finish.x, finish.y);
+				ctx.lineTo(finish.x, finish.y + finish.h);
+			} else {
+				ctx.moveTo(finish.x, finish.y + finish.h);
+				ctx.lineTo(finish.x, finish.y);
+			}
+			ctx.stroke();
+
+			ctx.fillStyle = finish.surface === "ceiling" ? "#ffb703" : "#6fd3ff";
+			ctx.beginPath();
+			if (finish.surface === "ceiling") {
+				ctx.moveTo(finish.x, finish.y + finish.h - 10);
+				ctx.lineTo(finish.x + 40, finish.y + finish.h - 24);
+				ctx.lineTo(finish.x, finish.y + finish.h - 46);
+			} else {
+				ctx.moveTo(finish.x, finish.y + 10);
+				ctx.lineTo(finish.x + 40, finish.y + 24);
+				ctx.lineTo(finish.x, finish.y + 46);
+			}
+			ctx.closePath();
+			ctx.fill();
+		}
+
+		function drawHumanLimb(points, width, color) {
+			ctx.lineWidth = width;
+			ctx.strokeStyle = color;
+			ctx.lineCap = "round";
+			ctx.lineJoin = "round";
+			ctx.beginPath();
+			ctx.moveTo(points[0].x, points[0].y);
+			for (let index = 1; index < points.length; index += 1) {
+				ctx.lineTo(points[index].x, points[index].y);
+			}
+			ctx.stroke();
+		}
+
+		function drawPlayer() {
+			const centerX = player.x + player.w * 0.5;
+			const centerY = player.y + player.h * 0.58;
+			const speedRatio = clamp(Math.abs(player.vx) / physics.moveSpeed, 0, 1);
+			const walkCycle = player.animTime * 8.5;
+			const stride = player.grounded ? Math.sin(walkCycle) * 12 * speedRatio : 0;
+			const counterStride = player.grounded ? Math.sin(walkCycle + Math.PI) * 12 * speedRatio : 0;
+			const armSwing = player.grounded ? Math.sin(walkCycle + Math.PI * 0.5) * 11 * speedRatio : player.vx * 0.02;
+			const bodyLean = clamp(player.vx / physics.moveSpeed, -1, 1) * 0.08;
+			const stretchY = 1 + player.flipPulse * 0.22 + player.landPulse * 0.08;
+			const stretchX = 1 - player.flipPulse * 0.12 + player.landPulse * 0.05;
+			const shadowWidth = 16 + speedRatio * 8;
+
+			ctx.fillStyle = "rgba(5, 10, 16, 0.24)";
+			ctx.beginPath();
+			ctx.ellipse(centerX, player.gravityDir === 1 ? player.y + player.h + 8 : player.y - 8, shadowWidth, 8, 0, 0, Math.PI * 2);
+			ctx.fill();
+
+			ctx.save();
+			ctx.translate(centerX, centerY);
+			ctx.scale(player.facing * stretchX, player.gravityDir * stretchY);
+			ctx.rotate(bodyLean);
+
+			drawHumanLimb([
+				{ x: -7, y: 12 },
+				{ x: -9 + stride * 0.22, y: 26 },
+				{ x: -12 + stride * 0.45, y: 40 }
+			], 6, "#1f2835");
+			drawHumanLimb([
+				{ x: 7, y: 12 },
+				{ x: 9 + counterStride * 0.22, y: 26 },
+				{ x: 12 + counterStride * 0.45, y: 40 }
+			], 6, "#1f2835");
+
+			drawHumanLimb([
+				{ x: -8, y: -6 },
+				{ x: -14, y: 4 + armSwing * 0.15 },
+				{ x: -14 - armSwing * 0.45, y: 16 + armSwing * 0.25 }
+			], 5, "#efc7a8");
+			drawHumanLimb([
+				{ x: 8, y: -6 },
+				{ x: 14, y: 4 - armSwing * 0.15 },
+				{ x: 14 + armSwing * 0.45, y: 16 - armSwing * 0.25 }
+			], 5, "#efc7a8");
+
+			ctx.fillStyle = "#ffb703";
+			drawRoundedRect(-9, -13, 18, 28, 8);
+			ctx.fill();
+			ctx.fillStyle = "#314d7a";
+			drawRoundedRect(-9, 10, 18, 10, 5);
+			ctx.fill();
+
+			ctx.fillStyle = "#efc7a8";
+			ctx.beginPath();
+			ctx.arc(0, -24, 11, 0, Math.PI * 2);
+			ctx.fill();
+
+			ctx.fillStyle = "#23252d";
+			ctx.beginPath();
+			ctx.arc(0, -26, 10.5, Math.PI, Math.PI * 2);
+			ctx.fill();
+			ctx.fillRect(-9, -26, 18, 5);
+
+			ctx.fillStyle = "#1c2630";
+			ctx.fillRect(-5, -25, 2.4, 2.4);
+			ctx.fillRect(2.6, -25, 2.4, 2.4);
+			ctx.fillRect(-4, -18, 8, 1.6);
+
+			ctx.restore();
+		}
+
+		function drawWorld() {
+			ctx.save();
+			ctx.translate(-camera.x, -camera.y);
+			drawWorldShell();
+			drawGrid();
+			drawPlatforms();
+			pads.forEach(drawPad);
+			drawSpikes();
+			drawFinishFlag();
+			drawParticles();
+			drawPlayer();
+			ctx.restore();
+		}
+
+		function drawPanel(x, y, w, h) {
+			ctx.fillStyle = "rgba(8, 18, 28, 0.72)";
+			drawRoundedRect(x, y, w, h, 16);
+			ctx.fill();
+			ctx.strokeStyle = "rgba(164, 217, 255, 0.22)";
+			ctx.lineWidth = 2;
+			drawRoundedRect(x, y, w, h, 16);
+			ctx.stroke();
+		}
+
+		function drawIconButton(rect, label, active = false) {
+			ctx.fillStyle = active ? "rgba(111, 211, 255, 0.2)" : "rgba(8, 18, 28, 0.82)";
+			drawRoundedRect(rect.x, rect.y, rect.w, rect.h, 14);
+			ctx.fill();
+
+			ctx.strokeStyle = active ? "rgba(111, 211, 255, 0.6)" : "rgba(164, 217, 255, 0.22)";
+			ctx.lineWidth = 2;
+			drawRoundedRect(rect.x, rect.y, rect.w, rect.h, 14);
+			ctx.stroke();
+
+			ctx.fillStyle = "#ffffff";
+			ctx.font = rect.w > 42 ? "bold 14px Trebuchet MS" : "bold 22px Trebuchet MS";
+			ctx.textAlign = "center";
+			ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.62);
+			ctx.textAlign = "start";
+		}
+
+		function drawTouchButton(rect, label, active, accent) {
+			const radius = rect.w * 0.5;
+			const centerX = rect.x + radius;
+			const centerY = rect.y + radius;
+
+			ctx.fillStyle = active ? "rgba(111, 211, 255, 0.3)" : "rgba(8, 18, 28, 0.52)";
+			ctx.beginPath();
+			ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+			ctx.fill();
+
+			ctx.strokeStyle = active ? accent : "rgba(255, 255, 255, 0.18)";
+			ctx.lineWidth = 3;
+			ctx.beginPath();
+			ctx.arc(centerX, centerY, radius - 2, 0, Math.PI * 2);
+			ctx.stroke();
+
+			ctx.fillStyle = "#ffffff";
+			ctx.font = label.length > 2 ? "bold 15px Trebuchet MS" : "bold 26px Trebuchet MS";
+			ctx.textAlign = "center";
+			ctx.fillText(label, centerX, centerY + 6);
+			ctx.textAlign = "start";
+		}
+
+		function drawLevelCard(card, ui) {
+			const isActive = card.index === state.currentLevelIndex;
+			ctx.fillStyle = isActive ? "rgba(111, 211, 255, 0.18)" : "rgba(8, 18, 28, 0.8)";
+			drawRoundedRect(card.x, card.y, card.w, card.h, 14);
+			ctx.fill();
+
+			ctx.strokeStyle = isActive ? "rgba(111, 211, 255, 0.72)" : "rgba(164, 217, 255, 0.16)";
+			ctx.lineWidth = 2;
+			drawRoundedRect(card.x, card.y, card.w, card.h, 14);
+			ctx.stroke();
+
+			ctx.fillStyle = "#9cc5df";
+			ctx.font = ui.mobile ? "12px Trebuchet MS" : "13px Trebuchet MS";
+			ctx.fillText(`Уровень ${card.index + 1}`, card.x + 14, card.y + 20);
+
+			ctx.fillStyle = "#ffffff";
+			ctx.font = ui.mobile ? "bold 15px Trebuchet MS" : "bold 16px Trebuchet MS";
+			ctx.fillText(card.level.name, card.x + 14, card.y + 42);
+
+			ctx.fillStyle = card.level.objects.find((object) => object.type === "finish").surface === "ceiling" ? "#ffcf5a" : "#6fd3ff";
+			ctx.font = ui.mobile ? "12px Trebuchet MS" : "13px Trebuchet MS";
+			ctx.fillText(
+				card.level.objects.find((object) => object.type === "finish").surface === "ceiling" ? "Финиш на потолке" : "Финиш на полу",
+				card.x + 14,
+				card.y + card.h - 16
+			);
+		}
+
+		function drawUI() {
+			const width = canvas.clientWidth;
+			const height = canvas.clientHeight;
+			const levelNumber = state.currentLevelIndex + 1;
+			const ui = getUILayout();
+			const helpLines = getHelpLines();
+
+			if (ui.mobile) {
+				drawPanel(ui.hudPanel.x, ui.hudPanel.y, ui.hudPanel.w, ui.hudPanel.h);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = "12px Trebuchet MS";
+				ctx.fillText("Deaths", ui.hudPanel.x + 16, ui.hudPanel.y + 19);
+				ctx.fillText("Level", ui.hudPanel.x + 92, ui.hudPanel.y + 19);
+				ctx.fillText("Time", ui.hudPanel.x + 158, ui.hudPanel.y + 19);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = "bold 20px Trebuchet MS";
+				ctx.fillText(String(state.deaths), ui.hudPanel.x + 16, ui.hudPanel.y + 42);
+				ctx.fillText(`${levelNumber}/${levels.length}`, ui.hudPanel.x + 92, ui.hudPanel.y + 42);
+				ctx.fillText(formatTime(state.runTime), ui.hudPanel.x + 158, ui.hudPanel.y + 42);
+			} else {
+				drawPanel(ui.deathPanel.x, ui.deathPanel.y, ui.deathPanel.w, ui.deathPanel.h);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = "16px Trebuchet MS";
+				ctx.fillText("Deaths", ui.deathPanel.x + 16, ui.deathPanel.y + 28);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = "bold 30px Trebuchet MS";
+				ctx.fillText(String(state.deaths), ui.deathPanel.x + 16, ui.deathPanel.y + 60);
+
+				drawPanel(ui.levelPanel.x, ui.levelPanel.y, ui.levelPanel.w, ui.levelPanel.h);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = "16px Trebuchet MS";
+				ctx.fillText("Level", ui.levelPanel.x + 16, ui.levelPanel.y + 28);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = "bold 24px Trebuchet MS";
+				ctx.fillText(`${levelNumber} / ${levels.length}`, ui.levelPanel.x + 16, ui.levelPanel.y + 60);
+
+				drawPanel(ui.timePanel.x, ui.timePanel.y, ui.timePanel.w, ui.timePanel.h);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = "16px Trebuchet MS";
+				ctx.fillText("Time", ui.timePanel.x + 16, ui.timePanel.y + 28);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = "bold 24px Trebuchet MS";
+				ctx.fillText(formatTime(state.runTime), ui.timePanel.x + 16, ui.timePanel.y + 60);
+			}
+
+			drawIconButton(ui.levelsButton, ui.mobile ? "LV" : "LVL", state.mode === "level-select");
+			drawIconButton(ui.muteButton, audio.enabled ? (ui.mobile ? "S" : "SFX") : (ui.mobile ? "X" : "OFF"), !audio.enabled);
+			drawIconButton(ui.tutorialButton, state.tutorialCollapsed ? "?" : "x", !state.tutorialCollapsed);
+
+			if (ui.tutorialPanel) {
+				drawPanel(ui.tutorialPanel.x, ui.tutorialPanel.y, ui.tutorialPanel.w, ui.tutorialPanel.h);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = ui.mobile ? "bold 14px Trebuchet MS" : "bold 15px Trebuchet MS";
+				ctx.fillText("Обучение", ui.tutorialPanel.x + 16, ui.tutorialPanel.y + 24);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "14px Trebuchet MS" : "15px Trebuchet MS";
+				for (let index = 0; index < helpLines.length; index += 1) {
+					ctx.fillText(helpLines[index], ui.tutorialPanel.x + 16, ui.tutorialPanel.y + 48 + index * (ui.mobile ? 18 : 19));
+				}
+			}
+
+			if (ui.touchControls) {
+				drawTouchButton(ui.touchControls.left, "<", controls.touchLeft, "rgba(111, 211, 255, 0.78)");
+				drawTouchButton(ui.touchControls.right, ">", controls.touchRight, "rgba(111, 211, 255, 0.78)");
+				drawTouchButton(ui.touchControls.shift, "FLIP", false, "rgba(255, 183, 3, 0.78)");
+				drawTouchButton(ui.touchControls.jump, "JUMP", false, "rgba(111, 211, 255, 0.78)");
+			}
+
+			if (state.mode === "start") {
+				const modalWidth = Math.min(width - ui.padding * 2, ui.mobile ? 360 : 560);
+				const modalHeight = ui.mobile ? 330 : 360;
+				const modalX = width * 0.5 - modalWidth * 0.5;
+				const modalY = height * 0.5 - modalHeight * 0.5;
+				drawPanel(modalX, modalY, modalWidth, modalHeight);
+				ctx.textAlign = "center";
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "bold 34px Trebuchet MS" : "bold 48px Trebuchet MS";
+				ctx.fillText("Gravity Shift", width * 0.5, modalY + (ui.mobile ? 50 : 68));
+				ctx.font = ui.mobile ? "16px Trebuchet MS" : "18px Trebuchet MS";
+				ctx.fillStyle = "#cdefff";
+				ctx.textAlign = "start";
+				drawWrappedText(
+					ui.mobile
+						? "Три уровня и удобное управление для телефона и клавиатуры."
+						: "Три уровня, звуки, анимированный герой и потолочные преграды.",
+					modalX + 24,
+					modalY + (ui.mobile ? 86 : 104),
+					modalWidth - 48,
+					ui.mobile ? 21 : 24
+				);
+				drawWrappedText(
+					ui.mobile
+						? "На телефоне используй кнопки LEFT, RIGHT, JUMP и FLIP на экране."
+						: "Потолок теперь полноценная часть маршрута, а не безопасная прямая дорога.",
+					modalX + 24,
+					modalY + (ui.mobile ? 128 : 150),
+					modalWidth - 48,
+					ui.mobile ? 21 : 24
+				);
+				ctx.textAlign = "center";
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "bold 19px Trebuchet MS" : "bold 22px Trebuchet MS";
+				ctx.fillText(ui.mobile ? "Как играть" : "Управление", width * 0.5, modalY + (ui.mobile ? 196 : 184));
+				ctx.font = ui.mobile ? "16px Trebuchet MS" : "18px Trebuchet MS";
+				ctx.fillStyle = "#b8dff4";
+				if (ui.mobile) {
+					ctx.fillText("LEFT / RIGHT  движение", width * 0.5, modalY + 224);
+					ctx.fillText("JUMP  прыжок", width * 0.5, modalY + 248);
+					ctx.fillText("FLIP  смена гравитации", width * 0.5, modalY + 272);
+					ctx.fillText("Тап по экрану  начать", width * 0.5, modalY + 302);
+				} else {
+					ctx.fillText("A / D  движение", width * 0.5, modalY + 220);
+					ctx.fillText("Space  прыжок", width * 0.5, modalY + 248);
+					ctx.fillText("Shift  смена гравитации только стоя на опоре", width * 0.5, modalY + 276);
+					ctx.fillText("Enter / Space / клик  начать забег", width * 0.5, modalY + 318);
+					ctx.fillText("L или кнопка LVL сверху  выбор уровня", width * 0.5, modalY + 346);
+				}
+				ctx.textAlign = "start";
+			}
+
+			if (state.mode === "level-select") {
+				const selector = getLevelSelectLayout(ui);
+				ctx.fillStyle = "rgba(3, 9, 16, 0.72)";
+				ctx.fillRect(0, 0, width, height);
+
+				drawPanel(selector.modal.x, selector.modal.y, selector.modal.w, selector.modal.h);
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "bold 24px Trebuchet MS" : "bold 30px Trebuchet MS";
+				ctx.fillText("Выбор уровня", selector.modal.x + 24, selector.modal.y + 34);
+				ctx.fillStyle = "#9cc5df";
+				ctx.font = ui.mobile ? "14px Trebuchet MS" : "16px Trebuchet MS";
+				ctx.fillText("Нажми на карточку, чтобы сразу запустить выбранный уровень", selector.modal.x + 24, selector.modal.y + 58);
+
+				drawIconButton(selector.closeButton, "x", false);
+
+				for (const card of selector.cards) {
+					drawLevelCard(card, ui);
+				}
+			}
+
+			if (state.mode === "level-clear") {
+				const modalWidth = Math.min(width - ui.padding * 2, ui.mobile ? 340 : 420);
+				const modalHeight = ui.mobile ? 176 : 164;
+				const modalX = width * 0.5 - modalWidth * 0.5;
+				const modalY = height * 0.5 - modalHeight * 0.5;
+				drawPanel(modalX, modalY, modalWidth, modalHeight);
+				ctx.textAlign = "center";
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "bold 28px Trebuchet MS" : "bold 34px Trebuchet MS";
+				ctx.fillText("Уровень пройден!", width * 0.5, modalY + 46);
+				ctx.font = ui.mobile ? "16px Trebuchet MS" : "18px Trebuchet MS";
+				ctx.fillStyle = "#b8dff4";
+				ctx.textAlign = "start";
+				drawWrappedText(
+					ui.mobile ? "Тапни по экрану, чтобы перейти дальше" : "Enter, Space, N или клик для следующего уровня",
+					modalX + 22,
+					modalY + 86,
+					modalWidth - 44,
+					22
+				);
+				ctx.textAlign = "center";
+				ctx.fillText(`Смертей: ${state.deaths}   Время: ${formatTime(state.runTime)}`, width * 0.5, modalY + modalHeight - 28);
+				ctx.textAlign = "start";
+			}
+
+			if (state.mode === "game-clear") {
+				const modalWidth = Math.min(width - ui.padding * 2, ui.mobile ? 350 : 500);
+				const modalHeight = ui.mobile ? 214 : 192;
+				const modalX = width * 0.5 - modalWidth * 0.5;
+				const modalY = height * 0.5 - modalHeight * 0.5;
+				drawPanel(modalX, modalY, modalWidth, modalHeight);
+				ctx.textAlign = "center";
+				ctx.fillStyle = "#ffffff";
+				ctx.font = ui.mobile ? "bold 30px Trebuchet MS" : "bold 38px Trebuchet MS";
+				ctx.fillText("Реактор пройден!", width * 0.5, modalY + 48);
+				ctx.font = ui.mobile ? "18px Trebuchet MS" : "20px Trebuchet MS";
+				ctx.fillStyle = "#cdefff";
+				ctx.fillText(`Общее время: ${formatTime(state.runTime)}`, width * 0.5, modalY + 94);
+				ctx.fillText(`Смертей за забег: ${state.deaths}`, width * 0.5, modalY + 124);
+				ctx.fillStyle = "#ffcf5a";
+				ctx.textAlign = "start";
+				drawWrappedText(
+					ui.mobile ? "Тапни по экрану, чтобы начать новый забег" : "Enter, Space или клик для нового забега",
+					modalX + 24,
+					modalY + modalHeight - 54,
+					modalWidth - 48,
+					22
+				);
+				ctx.textAlign = "start";
+				ctx.textAlign = "start";
+			}
+
+			if (state.levelFlash > 0) {
+				ctx.fillStyle = `rgba(255, 207, 90, ${state.levelFlash * 0.35})`;
+				ctx.fillRect(0, 0, width, height);
+			}
+
+			if (state.deathFlash > 0) {
+				ctx.fillStyle = `rgba(255, 90, 95, ${state.deathFlash * 0.75})`;
+				ctx.fillRect(0, 0, width, height);
+			}
+		}
+
+		function render() {
+			drawBackdrop();
+			drawWorld();
+			drawUI();
+		}
+
+		let lastTime = performance.now();
+
+		function loop(now) {
+			const dt = Math.min((now - lastTime) / 1000, 0.032);
+			lastTime = now;
+			updateGame(dt);
+			updateCamera(dt);
+			render();
+			requestAnimationFrame(loop);
+		}
+
+		resizeCanvas();
+		loadLevel(0);
+		requestAnimationFrame(loop);
+
+		window.__gravityShift = {
+			getState() {
+				return {
+					mode: state.mode,
+					currentLevelIndex: state.currentLevelIndex,
+					levelCount: levels.length,
+					levelName: currentLevel.name,
+					deaths: state.deaths,
+					runTime: state.runTime,
+					audioEnabled: audio.enabled,
+					tutorialCollapsed: state.tutorialCollapsed,
+					isMobileLayout: state.isMobileLayout,
+					player: {
+						x: player.x,
+						y: player.y,
+						vx: player.vx,
+						vy: player.vy,
+						gravityDir: player.gravityDir,
+						grounded: player.grounded
+					},
+					camera: { x: camera.x, y: camera.y }
+				};
+			},
+			start: () => startNewRun(),
+			startLevel: (index) => jumpToLevel(index),
+			resetLevel: () => restartCurrentLevel(),
+			toggleTutorial: () => toggleTutorial(),
+			openLevelSelect: () => openLevelSelect(),
+			loadLevel: (index) => {
+				state.mode = "playing";
+				loadLevel(index);
+			},
+			next: () => advanceAfterClear(),
+			forceWin: () => handleFinish(),
+			forceDeath: () => die()
+		};
+	</script>
+</body>
+</html>
